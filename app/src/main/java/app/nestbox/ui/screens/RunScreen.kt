@@ -3,11 +3,13 @@ package app.nestbox.ui.screens
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PixelCopy
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
@@ -111,9 +113,11 @@ fun RunScreen(vm: AppViewModel, nav: NavHostController, id: String) {
         if (running && vm.firstFullScreen()) vm.showToast("Tap with three fingers to minimize")
     }
 
+    val targetFps = app.nestbox.vm.Catalog.preset(v.preset).fps.toFloat()
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (vm.hasGuestDisplay) {
-            GuestSurface(vm, id, running, onView = { surfaceView = it }, onThreeFingerTap = minimize)
+            GuestSurface(vm, id, running, targetFps, onView = { surfaceView = it }, onThreeFingerTap = minimize)
         }
         if (!running) BootConsole(state, v.res, vm.hasGuestDisplay, onMinimize = minimize)
         if (running && !vm.hasGuestDisplay) DemoScreen(v.res)
@@ -146,19 +150,35 @@ private fun captureFrame(view: SurfaceView?, done: (Bitmap?) -> Unit) {
     }.onFailure { done(null) }
 }
 
+private fun applySurfaceFrameRate(surface: Surface, fps: Float) {
+    if (Build.VERSION.SDK_INT >= 31) {
+        surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+    } else if (Build.VERSION.SDK_INT >= 30) {
+        @Suppress("DEPRECATION")
+        surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+    }
+}
+
 @SuppressLint("ClickableViewAccessibility")
 @Composable
-private fun GuestSurface(vm: AppViewModel, id: String, running: Boolean, onView: (SurfaceView) -> Unit, onThreeFingerTap: () -> Unit) {
+private fun GuestSurface(vm: AppViewModel, id: String, running: Boolean, targetFps: Float, onView: (SurfaceView) -> Unit, onThreeFingerTap: () -> Unit) {
     val live by rememberUpdatedState(running)
     val tap by rememberUpdatedState(onThreeFingerTap)
+    val fps by rememberUpdatedState(targetFps)
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
             SurfaceView(ctx).apply {
                 onView(this)
                 holder.addCallback(object : SurfaceHolder.Callback {
-                    override fun surfaceCreated(h: SurfaceHolder) = vm.attachSurface(id, h.surface, width, height)
-                    override fun surfaceChanged(h: SurfaceHolder, format: Int, w: Int, hgt: Int) = vm.attachSurface(id, h.surface, w, hgt)
+                    override fun surfaceCreated(h: SurfaceHolder) {
+                        applySurfaceFrameRate(h.surface, fps)
+                        vm.attachSurface(id, h.surface, width, height)
+                    }
+                    override fun surfaceChanged(h: SurfaceHolder, format: Int, w: Int, hgt: Int) {
+                        applySurfaceFrameRate(h.surface, fps)
+                        vm.attachSurface(id, h.surface, w, hgt)
+                    }
                     override fun surfaceDestroyed(h: SurfaceHolder) = vm.attachSurface(id, null, 0, 0)
                 })
                 val gesture = ThreeFingerTap { tap() }

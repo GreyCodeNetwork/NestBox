@@ -22,12 +22,10 @@ import sys
 folder = sys.argv[1]
 path = os.path.join(folder, "rootless_prep.cpp")
 s = open(path, encoding="utf-8").read()
-if "nb_apply_overlay" in s:
-    raise SystemExit("already patched: start from a clean copy of rootless_prep.cpp")
+if "nb_apply_overlay" not in s:
+    s = s.replace("#include <dirent.h>\n", "#include <dirent.h>\n#include <fcntl.h>\n#include <vector>\n", 1)
 
-s = s.replace("#include <dirent.h>\n", "#include <dirent.h>\n#include <fcntl.h>\n#include <vector>\n", 1)
-
-helpers = r'''
+    helpers = r'''
 // ---- NestBox additions (see scripts/patch_helper.py) ----
 namespace {
 
@@ -101,31 +99,32 @@ bool nb_apply_overlay(const Layout& l, std::string* error) {
 } // namespace
 '''
 
-anchor = "bool prepare_rootfs(const Layout& l, const PrepOptions& o, std::string* error) {\n"
-if anchor not in s:
-    raise SystemExit("prepare_rootfs not found")
-s = s.replace(anchor, helpers + "\n" + anchor, 1)
+    anchor = "bool prepare_rootfs(const Layout& l, const PrepOptions& o, std::string* error) {\n"
+    if anchor not in s:
+        raise SystemExit("prepare_rootfs not found")
+    s = s.replace(anchor, helpers + "\n" + anchor, 1)
 
-tail = "    return mkdirs_or_fail(l.run + \"/pulse\", error);\n}"
-if tail not in s:
-    raise SystemExit("prepare_rootfs end not found")
-s = s.replace(tail, "    if (!mkdirs_or_fail(l.run + \"/pulse\", error)) return false;\n    return nb_apply_overlay(l, error);\n}", 1)
+    tail = "    return mkdirs_or_fail(l.run + \"/pulse\", error);\n}"
+    if tail not in s:
+        raise SystemExit("prepare_rootfs end not found")
+    s = s.replace(tail, "    if (!mkdirs_or_fail(l.run + \"/pulse\", error)) return false;\n    return nb_apply_overlay(l, error);\n}", 1)
 
-open(path, "w", encoding="utf-8").write(s)
-print("patched", path)
+    open(path, "w", encoding="utf-8").write(s)
+    print("patched", path)
 
 # rootless_instance.cpp: the shared folder joins the runtime's binds (init and exec alike)
+# and libvine_kumquat.so gets libvine_vk_shim.so via ANDROID_EMU_VK_LOADER_PATH.
 ipath = os.path.join(folder, "rootless_instance.cpp")
 t = open(ipath, encoding="utf-8").read()
-if "nestbox.shared" in t:
-    raise SystemExit("already patched: start from a clean copy of rootless_instance.cpp")
-old = """             "/dev/pts:/dev/pts", l.run + ":/run/user/1000"}) {
+changed = False
+if "nestbox.shared" not in t:
+    old = """             "/dev/pts:/dev/pts", l.run + ":/run/user/1000"}) {
         out.push_back("-b");
         out.push_back(b);
     }
     return out;
 }"""
-new = """             "/dev/pts:/dev/pts", l.run + ":/run/user/1000"}) {
+    new = """             "/dev/pts:/dev/pts", l.run + ":/run/user/1000"}) {
         out.push_back("-b");
         out.push_back(b);
     }
@@ -142,8 +141,33 @@ new = """             "/dev/pts:/dev/pts", l.run + ":/run/user/1000"}) {
     }
     return out;
 }"""
-if old not in t:
-    raise SystemExit("binds() not found in rootless_instance.cpp")
-t = t.replace(old, new, 1)
-open(ipath, "w", encoding="utf-8").write(t)
-print("patched", ipath)
+    if old not in t:
+        raise SystemExit("binds() not found in rootless_instance.cpp")
+    t = t.replace(old, new, 1)
+    changed = True
+
+old_gpu = """    if (cfg_.gpu) {
+        kumquat_pid_ = spawn({lib + "libvine_kumquat.so", "kumquat-gpu-0", "vine-gralloc",
+                              vine::display::gpu_ahb_socket(layout_.vinefb)}, layout_.run,
+                             layout_.logs + "/vine_kumquat.log");
+    }"""
+new_gpu = """    if (cfg_.gpu) {
+        // NestBox: Vulkan AHB-import fallback loader shim for drivers (e.g. ColorOS/Adreno) whose
+        // vkAllocateMemory(Export AHB) fails on formats like VK_FORMAT_R8_UNORM.
+        const std::string vk_shim = lib + "libvine_vk_shim.so";
+        const bool have_shim = access(vk_shim.c_str(), R_OK) == 0;
+        if (have_shim) setenv("ANDROID_EMU_VK_LOADER_PATH", vk_shim.c_str(), 1);
+        kumquat_pid_ = spawn({lib + "libvine_kumquat.so", "kumquat-gpu-0", "vine-gralloc",
+                              vine::display::gpu_ahb_socket(layout_.vinefb)}, layout_.run,
+                             layout_.logs + "/vine_kumquat.log");
+        if (have_shim) unsetenv("ANDROID_EMU_VK_LOADER_PATH");
+    }"""
+if "libvine_vk_shim.so" not in t:
+    if old_gpu not in t:
+        raise SystemExit("kumquat spawn block not found in rootless_instance.cpp")
+    t = t.replace(old_gpu, new_gpu, 1)
+    changed = True
+
+if changed:
+    open(ipath, "w", encoding="utf-8").write(t)
+    print("patched", ipath)

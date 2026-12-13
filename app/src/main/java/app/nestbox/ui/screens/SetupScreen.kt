@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import app.nestbox.adb.PairState
+import app.nestbox.host.HostInfo
 import app.nestbox.ui.AppViewModel
 import app.nestbox.ui.Routes
 import app.nestbox.ui.components.NbIcon
@@ -56,16 +57,37 @@ fun SetupScreen(vm: AppViewModel, nav: NavHostController) {
         onPauseOrDispose { }
     }
     val engineOk = vm.host.isArm64
-    val checks = listOf(
-        Check(null, NbIcons.Memory, "Container engine",
-            if (engineOk) "Supported · arm64 · ${vm.host.osVersion}" else "Not supported · needs arm64"),
-        Check("autostart", NbIcons.RestartAlt, "Autostart", "Security › Permissions › Autostart"),
-        Check("battery", NbIcons.BatterySaver, "Battery: No restrictions", "App info › Battery saver"),
-        Check("recents", NbIcons.Lock, "Lock in Recents", "Long-press Nestbox card › Lock"),
-        Check("popup", NbIcons.Pip, "Floating windows", "Other permissions › Display pop-up"),
-        // Approved addition: HyperOS kills guest processes past 32 unless this limit is off.
-        Check("processes", NbIcons.DeveloperMode, "Background process limit", "Developer options › Wireless debugging"),
-    )
+    val oem = vm.host.oem
+    val checks = when (oem) {
+        HostInfo.Oem.ColorOS -> listOf(
+            Check(null, NbIcons.Memory, "Container engine",
+                if (engineOk) "Supported · arm64 · ${vm.host.osVersion}" else "Not supported · needs arm64"),
+            Check("autostart", NbIcons.RestartAlt, "Auto-launch", "App info › Battery usage › Allow auto-launch"),
+            Check("battery", NbIcons.BatterySaver, "Battery: Allow background", "Allow background activity & no optimization"),
+            Check("recents", NbIcons.Lock, "Lock in Recents", "Open Recents › ⋮ › Lock"),
+            Check("popup", NbIcons.Pip, "Floating windows", "Settings › Apps › Display over other apps"),
+            Check("processes", NbIcons.DeveloperMode, "Background process limit", "Developer options › Wireless debugging"),
+        )
+        HostInfo.Oem.Xiaomi -> listOf(
+            Check(null, NbIcons.Memory, "Container engine",
+                if (engineOk) "Supported · arm64 · ${vm.host.osVersion}" else "Not supported · needs arm64"),
+            Check("autostart", NbIcons.RestartAlt, "Autostart", "Security › Permissions › Autostart"),
+            Check("battery", NbIcons.BatterySaver, "Battery: No restrictions", "App info › Battery saver"),
+            Check("recents", NbIcons.Lock, "Lock in Recents", "Long-press Nestbox card › Lock"),
+            Check("popup", NbIcons.Pip, "Floating windows", "Other permissions › Display pop-up"),
+            // Approved addition: HyperOS kills guest processes past 32 unless this limit is off.
+            Check("processes", NbIcons.DeveloperMode, "Background process limit", "Developer options › Wireless debugging"),
+        )
+        HostInfo.Oem.Other -> listOf(
+            Check(null, NbIcons.Memory, "Container engine",
+                if (engineOk) "Supported · arm64 · ${vm.host.osVersion}" else "Not supported · needs arm64"),
+            Check("autostart", NbIcons.RestartAlt, "Background start", "App info › Battery › Unrestricted"),
+            Check("battery", NbIcons.BatterySaver, "Battery: Unrestricted", "Ignore battery optimizations"),
+            Check("recents", NbIcons.Lock, "Lock in Recents", "Pin or lock Nestbox in Recents"),
+            Check("popup", NbIcons.Pip, "Floating windows", "Display over other apps"),
+            Check("processes", NbIcons.DeveloperMode, "Background process limit", "Developer options › Wireless debugging"),
+        )
+    }
     val isDone = { c: Check -> if (c.key == null) engineOk else done[c.key] == true }
     val allDone = checks.all(isDone)
     val fix = { key: String ->
@@ -81,10 +103,15 @@ fun SetupScreen(vm: AppViewModel, nav: NavHostController) {
     ) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("NESTBOX · XIAOMI SETUP", style = mono(Nb.T12, 400, Nb.Accent).copy(letterSpacing = Nb.T12 * 0.08))
+                val setupTag = when (oem) {
+                    HostInfo.Oem.ColorOS -> "NESTBOX · COLOROS SETUP"
+                    HostInfo.Oem.Xiaomi -> "NESTBOX · XIAOMI SETUP"
+                    HostInfo.Oem.Other -> "NESTBOX · PHONE SETUP"
+                }
+                Text(setupTag, style = mono(Nb.T12, 400, Nb.Accent).copy(letterSpacing = Nb.T12 * 0.08))
                 Text("Prepare this phone", style = ui(Nb.T28, 600).copy(lineHeight = Nb.T28 * 1.15))
                 Text(
-                    "HyperOS closes background apps aggressively. These settings keep virtual machines running.",
+                    "${vm.host.osName} closes background apps aggressively. These settings keep virtual machines running.",
                     style = ui(Nb.T14, 400, Nb.Text3).copy(lineHeight = Nb.T14 * 1.5),
                 )
             }
@@ -122,7 +149,11 @@ fun SetupScreen(vm: AppViewModel, nav: NavHostController) {
     when (dialog) {
         "recents" -> SetupDialog(
             title = "Lock in Recents",
-            body = "Open Recents, long-press the Nestbox card, then tap the lock. HyperOS will not clear a locked app.",
+            body = when (oem) {
+                HostInfo.Oem.ColorOS -> "Open Recents, tap the menu (⋮) on the Nestbox card, then tap Lock. ${vm.host.osName} will not clear a locked app."
+                HostInfo.Oem.Xiaomi -> "Open Recents, long-press the Nestbox card, then tap the lock. HyperOS will not clear a locked app."
+                HostInfo.Oem.Other -> "Open Recents and lock or pin the Nestbox card if your launcher supports it."
+            },
             confirm = "Done",
             onConfirm = { vm.confirmFix("recents"); dialog = null },
             onDismiss = { dialog = null },
@@ -157,7 +188,7 @@ private fun PairingDialog(vm: AppViewModel, onDismiss: () -> Unit) {
         ) {
             Text("Background process limit", style = ui(Nb.T16, 600))
             Text(
-                "A machine runs more than 32 processes, and HyperOS stops apps past that. Nestbox turns the limit off through Wireless debugging on this phone. No PC needed.",
+                "A machine runs more than 32 processes, and ${vm.host.osName} stops apps past that. Nestbox turns the limit off through Wireless debugging on this phone. No PC needed.",
                 style = ui(Nb.T14, 400, Nb.Text2).copy(lineHeight = Nb.T14 * 1.5),
             )
             listOf(

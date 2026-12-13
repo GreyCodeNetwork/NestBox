@@ -18,7 +18,7 @@ BIN="$NDK/toolchains/llvm/prebuilt/windows-x86_64/bin"
 CC=("$BIN/clang" --target=aarch64-linux-android29)
 
 PY="$(command -v python3 || command -v python)"
-grep -q nb_drop_dead_fds "$SRC/src/syscalls_fd.c" || "$PY" -I "$HERE/patch_tawcroot.py" "$SRC/src/syscalls_fd.c"
+grep -q nb_fast_direct "$SRC/src/fastpath.c" || "$PY" -I "$HERE/patch_tawcroot.py" "$SRC/src/syscalls_fd.c"
 
 SOURCES=(sysv_sem sysv_shm proc_tcp namespace cgroup mounts uts netemu blocking ports main io strings
   filter filter_build handler dispatch rescue path path_scratch path_fold path_orchestrate path_resolve

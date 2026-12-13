@@ -25,7 +25,11 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableFloatStateOf
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -47,6 +51,7 @@ import app.nestbox.ui.components.NbToggle
 import app.nestbox.ui.components.PrimaryButton
 import app.nestbox.ui.components.SecondaryButton
 import app.nestbox.ui.components.SectionLabel
+import app.nestbox.ui.components.SelectCard
 import app.nestbox.ui.components.StatusDot
 import app.nestbox.vm.Catalog
 import app.nestbox.vm.Snapshot
@@ -75,8 +80,13 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
     val v = vms.firstOrNull { it.id == id } ?: return
     val st = vm.status(v)
     val p = Catalog.preset(v.preset)
+    val cores = v.effectiveCores(vm.host.cpuCores)
+    val ramGb = v.effectiveRamGb(vm.host.ramGb)
     var confirmDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var pickPreset by remember { mutableStateOf(false) }
+    var pickRes by remember { mutableStateOf(false) }
+    var editResources by remember { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState())
@@ -119,7 +129,9 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
         }
         // Shortcut tiles
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val spoofSub = if (v.spoof.region == "Off" && v.spoof.place == "Real location") "Off" else "${v.spoof.place} · ${v.spoof.region}"
+            val spoofSub = app.nestbox.bridge.Spoof.resolvedSim(v.spoof, vm.host.hostSim())?.let { sim ->
+                if (v.spoof.place == "Real location") sim.carrier else "${v.spoof.place} · ${sim.carrier}"
+            } ?: if (v.spoof.region == "Off" && v.spoof.place == "Real location") "Off" else "${v.spoof.place} · ${v.spoof.region}"
             Tile(NbIcons.Spoof, "Spoof", spoofSub, Modifier.weight(1f)) {
                 vm.openSpoof(v.id)
                 nav.navigate(Routes.spoof(v.id))
@@ -136,12 +148,18 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
             CardRows(
                 listOf(
                     Triple(NbIcons.preset(p.id), "Preset", p.name),
-                    Triple(NbIcons.Memory, "CPU · memory cap", "${p.cores} cores · ${p.ramGb} GB"),
+                    Triple(NbIcons.Memory, "CPU · memory cap", "$cores cores · $ramGb GB"),
                     Triple(NbIcons.AspectRatio, "Display", "${v.res} · ${p.fps} fps"),
                     Triple(NbIcons.Thermostat, "Thermal guard", "Throttle at 42°C"),
                 )
             ) { (icon, k, value) ->
-                InfoRow(icon, k, titleWeight = 400) { Text(value, style = mono(Nb.T12, 400, Nb.Text2)) }
+                val click: (() -> Unit)? = when (k) {
+                    "Preset" -> ({ pickPreset = true })
+                    "CPU · memory cap" -> ({ editResources = true })
+                    "Display" -> ({ pickRes = true })
+                    else -> null
+                }
+                InfoRow(icon, k, titleWeight = 400, onClick = click) { Text(value, style = mono(Nb.T12, 400, Nb.Text2)) }
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -207,6 +225,152 @@ fun DetailScreen(vm: AppViewModel, nav: NavHostController, id: String) {
                         contentAlignment = Alignment.Center,
                     ) { Text(if (deleting) "Deleting…" else "Delete", style = ui(Nb.T16, 600, Nb.Bg)) }
                     PillButton("Cancel") { if (!deleting) confirmDelete = false }
+                }
+            }
+        }
+    }
+
+    if (pickPreset) {
+        ChoiceDialog(
+            title = "Performance preset",
+            options = Catalog.presets.map { Triple(it.id, it.name, it.sub) },
+            selected = v.preset,
+            onDismiss = { pickPreset = false },
+            onSelect = {
+                vm.setPreset(v.id, it)
+                pickPreset = false
+            },
+        )
+    }
+
+    if (pickRes) {
+        ChoiceDialog(
+            title = "Display resolution",
+            options = Catalog.resolutions.map { r ->
+                val hint = if (r.startsWith("720")) "Faster GPU rendering · lower battery use" else if (r.startsWith("1080")) "Native sharpness" else "Balanced sharpness & speed"
+                Triple(r, r, hint)
+            },
+            selected = v.res,
+            onDismiss = { pickRes = false },
+            onSelect = {
+                vm.setResolution(v.id, it)
+                pickRes = false
+            },
+        )
+    }
+
+    if (editResources) {
+        ResourceDialog(
+            initialCores = cores,
+            initialRamGb = ramGb,
+            maxCores = vm.host.cpuCores,
+            maxRamGb = vm.host.ramGb,
+            presetCores = p.cores,
+            presetRamGb = p.ramGb,
+            onDismiss = { editResources = false },
+            onSave = { c, r ->
+                val isPreset = c == p.cores && r == p.ramGb
+                vm.setResources(v.id, if (isPreset) null else c, if (isPreset) null else r)
+                editResources = false
+            },
+            onReset = {
+                vm.setResources(v.id, null, null)
+                editResources = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun ResourceDialog(
+    initialCores: Int,
+    initialRamGb: Int,
+    maxCores: Int,
+    maxRamGb: Int,
+    presetCores: Int,
+    presetRamGb: Int,
+    onDismiss: () -> Unit,
+    onSave: (Int, Int) -> Unit,
+    onReset: () -> Unit,
+) {
+    var coresSlider by remember { mutableFloatStateOf(initialCores.toFloat()) }
+    var ramSlider by remember { mutableFloatStateOf(initialRamGb.toFloat()) }
+    val c = coresSlider.roundToInt().coerceIn(1, maxCores)
+    val r = ramSlider.roundToInt().coerceIn(1, maxRamGb)
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(Nb.R24)).background(Nb.Bg).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("CPU · memory cap", style = ui(Nb.T16, 600), modifier = Modifier.weight(1f))
+                Text(
+                    "Preset ($presetCores · ${presetRamGb}G)",
+                    style = ui(Nb.T12, 500, Nb.Accent),
+                    modifier = Modifier.clip(RoundedCornerShape(Nb.R8)).clickable(onClick = onReset).padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
+            ResourceSlider("CPU cores", "$c / $maxCores cores", coresSlider, maxCores) { coresSlider = it }
+            ResourceSlider("RAM size", "$r / $maxRamGb GB", ramSlider, maxRamGb) { ramSlider = it }
+            Text(
+                "Memory cap is a budget for the guest's memory killer up to the device's $maxRamGb GB. Applies on next start.",
+                style = ui(Nb.T12, 400, Nb.Text3).copy(lineHeight = Nb.T12 * 1.45),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                PrimaryButton("Apply", Modifier.weight(1f)) { onSave(c, r) }
+                PillButton("Cancel", onClick = onDismiss)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResourceSlider(label: String, valueText: String, value: Float, maxValue: Int, onChange: (Float) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = ui(Nb.T14, 500), modifier = Modifier.weight(1f))
+            Text(valueText, style = mono(Nb.T12, 500, Nb.Accent))
+        }
+        Slider(
+            value = value.coerceIn(1f, maxValue.coerceAtLeast(2).toFloat()),
+            onValueChange = onChange,
+            enabled = maxValue > 1,
+            valueRange = 1f..maxValue.coerceAtLeast(2).toFloat(),
+            steps = (maxValue - 2).coerceAtLeast(0),
+            colors = SliderDefaults.colors(
+                thumbColor = Nb.Accent,
+                activeTrackColor = Nb.Accent,
+                inactiveTrackColor = Nb.Surface3,
+                activeTickColor = Nb.OnAccent,
+                inactiveTickColor = Nb.Text4,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun ChoiceDialog(
+    title: String,
+    options: List<Triple<String, String, String>>,
+    selected: String,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(Nb.R24)).background(Nb.Bg).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(title, style = ui(Nb.T16, 600), modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
+            options.forEach { (key, label, desc) ->
+                val sel = key == selected
+                SelectCard(sel, { onSelect(key) }) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(label, style = ui(Nb.T15, 500))
+                        Text(desc, style = ui(Nb.T12, 400, Nb.Text3).copy(lineHeight = Nb.T12 * 1.4))
+                    }
+                    if (sel) NbIcon(NbIcons.CheckCircle, 22.dp, Nb.Accent)
                 }
             }
         }

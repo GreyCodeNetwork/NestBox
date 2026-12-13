@@ -142,23 +142,27 @@ class ModernEngine(
             scope.launch { link.events.collect(::onEvent) }
             link.connect()
             val p = Catalog.preset(vm.preset)
+            val cores = vm.effectiveCores(host.cpuCores)
+            val ramGb = vm.effectiveRamGb(host.ramGb)
             val (w, h) = vm.res.split('×', 'x').map { it.trim().toInt() }.let { it[0] to it[1] }
             val dm = context.resources.displayMetrics
             val dpi = (dm.densityDpi * w / dm.widthPixels.coerceAtLeast(1)).coerceIn(160, 640)
-            line("[nestbox] boot ${w}x$h @ ${p.fps} · ${if (settings.gpuAcceleration) "GPU (gfxstream)" else "software rendering"}", 0.45f)
+            line("[nestbox] boot ${w}x$h @ ${p.fps} · ${cores}c ${ramGb}GB · ${if (settings.gpuAcceleration) "GPU (gfxstream)" else "software rendering"}", 0.45f)
             // The rootfs only exists after the first boot extracts it, so this applies from the second boot.
             // NestBox's engine build applies these on every start, from the first boot.
             val rom = Catalog.rom(vm.romId)
-            GuestProps.writeOverlay(guestDir(vm.id), rom, settings.lowMemory, vm, context.applicationInfo.nativeLibraryDir, context.assets)
+            val gpu = settings.gpuAcceleration && rom.sdk >= 33
+            val vkHwui = gpu && settings.skiaVulkan
+            GuestProps.writeOverlay(guestDir(vm.id), rom, settings.lowMemory, vm, context.applicationInfo.nativeLibraryDir, context.assets, vkHwui, host.hostSim())
             if (vm.root) line("[nestbox] root on (su)", 0.46f)
             if (vm.shared) line("[nestbox] shared folder: /sdcard/Nestbox ↔ /sdcard/Host", 0.46f)
             if (settings.lowMemory) line("[nestbox] low memory mode on", 0.46f)
-            val gpu = settings.gpuAcceleration && rom.sdk >= 33
+            if (vkHwui) line("[nestbox] HWUI renderer: Skia (Vulkan) · experimental", 0.46f)
             if (settings.gpuAcceleration && !gpu) line("[nestbox] Android ${GuestProps.release(rom.sdk)} has no ANGLE: software rendering", 0.46f)
             val reply = link.request(
                 "start", vm.id, guestDir(vm.id).path,
-                "ram_mb=${p.ramGb * 1024}",
-                "cpu_cores=${p.cores}",
+                "ram_mb=${ramGb * 1024}",
+                "cpu_cores=$cores",
                 "data_size_mb=16384",
                 "width=$w", "height=$h", "dpi=$dpi",
                 "refresh=${p.fps}",
@@ -201,14 +205,15 @@ class ModernEngine(
         val h = helper ?: return
         val id = vm?.id ?: return
         val rom = vm?.let { Catalog.rom(it.romId) }
-        val cmds = (if (settings.lowMemory) GuestProps.RUNTIME_COMMANDS else emptyList()) + rom?.afterBoot.orEmpty()
+        val cmds = (if (settings.lowMemory) GuestProps.RUNTIME_COMMANDS else GuestProps.FULL_RUNTIME_COMMANDS) + rom?.afterBoot.orEmpty()
         for (cmd in cmds) {
             runCatching { h.request("exec", id, "8000", *cmd.toTypedArray(), timeoutMs = 10_000) }
         }
         vm?.spoof?.let { p ->
-            if (p.region != "Off") sh(Spoof.liveCommands(p).joinToString("; "), 20_000)
+            if (p.region != "Off" || p.simulateSim) sh(Spoof.liveCommands(p, host.hostSim()).joinToString("; "), 20_000)
             startLocation(p)
         }
+        startBatterySync()
     }
 
     /** Runs a shell command line in the guest as root. Returns "exit=N" and the output. */
@@ -267,13 +272,41 @@ class ModernEngine(
         val v = vm ?: throw IOException("The machine is not running")
         vm = v.copy(spoof = spoof)
         // Device identity and the rest apply from the next start.
-        GuestProps.writeOverlay(guestDir(vmId), Catalog.rom(v.romId), settings.lowMemory, vm!!, context.applicationInfo.nativeLibraryDir, context.assets)
+        val rom = Catalog.rom(v.romId)
+        val vkHwui = settings.gpuAcceleration && rom.sdk >= 33 && settings.skiaVulkan
+        val sim = host.hostSim()
+        GuestProps.writeOverlay(guestDir(vmId), rom, settings.lowMemory, vm!!, context.applicationInfo.nativeLibraryDir, context.assets, vkHwui, sim)
         if (state.value !is VmState.Running) return@runCatching
-        sh(Spoof.liveCommands(spoof).joinToString("; "), 20_000)
+        sh(Spoof.liveCommands(spoof, sim).joinToString("; "), 20_000)
         startLocation(spoof)
     }
 
     private var locationJob: Job? = null
+    private var batteryJob: Job? = null
+
+    /** Mirrors the host battery's level, temperature, and charging flags into the guest. */
+    private fun startBatterySync() {
+        batteryJob?.cancel()
+        batteryJob = scope.launch {
+            var prev: HostInfo.BatterySnapshot? = null
+            while (isActive && state.value is VmState.Running) {
+                val b = host.battery()
+                if (b != null && b != prev) {
+                    val cmd = listOf(
+                        "cmd battery set present 1",
+                        "cmd battery set level ${b.level}",
+                        "cmd battery set temp ${b.tempDeciC}",
+                        "cmd battery set ac ${if (b.ac) 1 else 0}",
+                        "cmd battery set usb ${if (b.usb) 1 else 0}",
+                        "cmd battery set wireless ${if (b.wireless) 1 else 0}",
+                        "cmd battery set status ${b.status}",
+                    ).joinToString(" && ")
+                    if (runCatching { sh(cmd, 10_000) }.isSuccess) prev = b
+                }
+                delay(15_000)
+            }
+        }
+    }
 
     /**
      * Location through Android's test providers ("cmd location", Android 12 and later), run as
@@ -377,7 +410,7 @@ class ModernEngine(
         val texts = LinkedHashMap<String, String>()
         texts["summary.txt"] = buildString {
             appendLine("Nestbox ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}")
-            appendLine("Machine: ${v.name} (${v.id}) · Modern · ${v.romId} · ${v.preset} · ${v.res}")
+            appendLine("Machine: ${v.name} (${v.id}) · Modern · ${v.romId} · ${v.preset} (${v.effectiveCores(host.cpuCores)}c ${v.effectiveRamGb(host.ramGb)}GB) · ${v.res}")
             appendLine("Phone: ${host.deviceName} · ${host.osVersion} · ${host.socName} · ${host.gpu}")
             appendLine("GPU acceleration: ${settings.gpuAcceleration}")
             appendLine("Failure: $message")
@@ -454,6 +487,7 @@ class ModernEngine(
     override suspend fun stop(vmId: String) {
         watchdog?.cancel()
         locationJob?.cancel()
+        batteryJob?.cancel()
         // Powered off while still starting (a stuck boot): keep the logs that show where it hung.
         val v = vm
         if (v != null && state.value is VmState.Booting && settings.saveBootLogs) {

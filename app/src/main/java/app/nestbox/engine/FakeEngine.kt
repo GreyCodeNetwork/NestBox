@@ -22,7 +22,7 @@ import kotlin.math.sin
 /** Simulated boot and health so the whole UI runs on any phone or emulator. */
 class FakeEngine(private val host: HostInfo) : VmEngine {
     private val states = ConcurrentHashMap<String, MutableStateFlow<VmState>>()
-    private val presets = ConcurrentHashMap<String, String>()
+    private val configs = ConcurrentHashMap<String, VmConfig>()
 
     private fun flowFor(id: String) = states.getOrPut(id) { MutableStateFlow(VmState.Stopped) }
 
@@ -35,7 +35,7 @@ class FakeEngine(private val host: HostInfo) : VmEngine {
 
     override suspend fun start(vm: VmConfig, surface: Surface?) {
         val f = flowFor(vm.id)
-        presets[vm.id] = vm.preset
+        configs[vm.id] = vm
         if (f.value == VmState.Running) return
         // A machine that was running or was stopped by the system resumes from its saved state.
         if (vm.lastStatus == VmStatus.Killed || vm.lastStatus == VmStatus.Running) {
@@ -67,10 +67,11 @@ class FakeEngine(private val host: HostInfo) : VmEngine {
 
     override fun health(vmId: String): Flow<Health> = flow {
         while (true) {
-            val p = Catalog.preset(presets[vmId] ?: "balanced")
+            val v = configs[vmId]
+            val p = Catalog.preset(v?.preset ?: "balanced")
             val t = System.currentTimeMillis() / 1000.0
             val booting = flowFor(vmId).value is VmState.Booting
-            val ramGb = p.ramGb * if (booting) 0.3 else 0.6
+            val ramGb = (v?.effectiveRamGb(host.ramGb) ?: p.ramGb) * if (booting) 0.3 else 0.6
             emit(Health(p.fps - (abs(sin(t)) * 3).roundToInt(), host.tempC(), (ramGb * 1e9).toLong(), throttled = false))
             delay(1500)
         }

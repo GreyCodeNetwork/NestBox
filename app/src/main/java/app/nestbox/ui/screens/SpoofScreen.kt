@@ -41,6 +41,13 @@ import app.nestbox.ui.components.SectionLabel
 import app.nestbox.vm.Catalog
 import app.nestbox.ui.theme.Nb
 import app.nestbox.ui.theme.mono
+import app.nestbox.ui.theme.ui
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.KeyboardType
+import app.nestbox.bridge.Spoof
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -49,6 +56,7 @@ fun SpoofScreen(vm: AppViewModel, nav: NavHostController, id: String) {
     val v = vms.firstOrNull { it.id == id } ?: return
     val sp by vm.spoofDraft.collectAsStateWithLifecycle()
     val rg = Catalog.region(sp.region)
+    val sim = Spoof.resolvedSim(sp, vm.host.hostSim())
     val place = Catalog.place(sp.place)
     val edit = { change: (app.nestbox.vm.SpoofProfile) -> app.nestbox.vm.SpoofProfile -> vm.spoofDraft.value = change(vm.spoofDraft.value) }
 
@@ -88,12 +96,38 @@ fun SpoofScreen(vm: AppViewModel, nav: NavHostController, id: String) {
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionLabel("Region · SIM · timezone")
+            ListCard {
+                InfoRow(
+                    NbIcons.Internet, "Simulate SIM & carrier",
+                    "Sets active SIM state and carrier properties in the guest",
+                    iconTint = Nb.Text3, padV = 12.dp,
+                    onClick = { edit { it.copy(simulateSim = !it.simulateSim) } },
+                ) { NbToggle(sp.simulateSim) }
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Catalog.regions.forEach { r ->
                     ChoiceChip(r.code, r.code == sp.region, isMono = true, squared = true) { edit { it.copy(region = r.code) } }
                 }
             }
-            CardRows(listOf("Carrier" to rg.carrier, "MCC / MNC" to rg.mcc, "Timezone" to rg.tz, "Locale" to rg.locale)) { (k, value) ->
+            if (sp.region == "Custom" && sp.simulateSim) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SimField("Carrier name", sp.customCarrier, Modifier.fillMaxWidth()) { txt -> edit { it.copy(customCarrier = txt) } }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SimField("MCC", sp.customMcc, Modifier.weight(1f), KeyboardType.Number) { txt -> edit { it.copy(customMcc = txt.take(3)) } }
+                        SimField("MNC", sp.customMnc, Modifier.weight(1f), KeyboardType.Number) { txt -> edit { it.copy(customMnc = txt.take(3)) } }
+                        SimField("Country", sp.customCountry, Modifier.weight(1f)) { txt -> edit { it.copy(customCountry = txt.take(2)) } }
+                    }
+                }
+            }
+            CardRows(
+                listOf(
+                    "SIM state" to if (sim != null) "READY (${sim.country.uppercase()})" else "Absent",
+                    "Carrier" to (sim?.carrier ?: "—"),
+                    "MCC / MNC" to (sim?.let { "${it.mcc} / ${it.mnc}" } ?: "—"),
+                    "Timezone" to rg.tz,
+                    "Locale" to rg.locale,
+                )
+            ) { (k, value) ->
                 KeyValueRow(k, value, kSize = Nb.T13, vSize = Nb.T12_5)
             }
         }
@@ -113,5 +147,39 @@ fun SpoofScreen(vm: AppViewModel, nav: NavHostController, id: String) {
             vm.applySpoof(v.id)
             nav.popBackStack()
         }
+        Text(
+            "SIM carrier properties and mock GPS apply directly. Wi-Fi, Camera, Bluetooth, and host sensor passthrough require hardware HALs / Zygisk modules not bundled in the guest image (guest network uses virtual Ethernet).",
+            style = ui(Nb.T11, 400, Nb.Text3).copy(lineHeight = Nb.T11 * 1.45),
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun SimField(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    onChange: (String) -> Unit,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = ui(Nb.T11, 400, Nb.Text3))
+        BasicTextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            textStyle = mono(Nb.T13, 400, Nb.Text),
+            cursorBrush = SolidColor(Nb.Accent),
+            modifier = Modifier.fillMaxWidth(),
+            decorationBox = { inner ->
+                Box(
+                    Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(Nb.R12)).background(Nb.Surface)
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) { inner() }
+            },
+        )
     }
 }

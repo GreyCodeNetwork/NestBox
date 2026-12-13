@@ -84,6 +84,11 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
                 { a, k -> a.copy(screenFit = ScreenFit.valueOf(k)) },
             ),
             Item.Switch(NbIcons.Phone, "Avoid camera cutout", "Keep the guest screen below the camera hole", { it.avoidCutout }) { it.copy(avoidCutout = !it.avoidCutout) },
+            Item.Switch(
+                NbIcons.Touch, "Floating hover button",
+                "Show a minimizable overlay with system info, ADB app install and file copy while a guest runs",
+                { it.hoverButton },
+            ) { it.copy(hoverButton = !it.hoverButton) },
         ),
         "Engine" to listOf(
             Item.Switch(
@@ -91,6 +96,11 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
                 "Render machines on the phone's GPU. Software rendering crashes on this chip. Applies on next start",
                 { it.gpuAcceleration },
             ) { it.copy(gpuAcceleration = !it.gpuAcceleration) },
+            Item.Switch(
+                NbIcons.Speed, "Skia Vulkan HWUI (experimental)",
+                "Use Vulkan directly for guest UI instead of OpenGL over ANGLE. Requires GPU acceleration; may crash in LineageOS 20 BlobCache. Applies on next start",
+                { it.skiaVulkan },
+            ) { it.copy(skiaVulkan = !it.skiaVulkan) },
             Item.Switch(NbIcons.Internet, "Guest internet access", "Give machines a private network behind the phone's connection", { it.guestInternet }) { it.copy(guestInternet = !it.guestInternet) },
             Item.Switch(
                 NbIcons.Memory, "Low memory mode",
@@ -101,7 +111,15 @@ fun SettingsScreen(vm: AppViewModel, nav: NavHostController) {
             Item.Switch(NbIcons.Terminal, "Show technical info", "Kernel, ABI and engine details on machine cards", { it.technicalInfo }) { it.copy(technicalInfo = !it.technicalInfo) },
         ),
         "Phone" to listOf(
-            Item.Link(NbIcons.Tune, "Xiaomi setup", "Autostart, battery, floating windows, process limit") { nav.navigate(Routes.Setup) },
+            Item.Link(
+                NbIcons.Tune,
+                when (vm.host.oem) {
+                    HostInfo.Oem.ColorOS -> "ColorOS setup"
+                    HostInfo.Oem.Xiaomi -> "Xiaomi setup"
+                    HostInfo.Oem.Other -> "Phone setup"
+                },
+                "Autostart, battery, floating windows, process limit",
+            ) { nav.navigate(Routes.Setup) },
             Item.Info(NbIcons.Memory, vm.host.deviceName, "${vm.host.socName} · ${vm.host.gpu} · ${vm.host.ramGb} GB · ${vm.host.osVersion}"),
         ),
         "About" to listOf(

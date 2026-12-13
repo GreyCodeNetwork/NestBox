@@ -45,6 +45,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import app.nestbox.bridge.HostApp
+import app.nestbox.bridge.HostApps
 import app.nestbox.bridge.SharedFolder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -71,9 +73,6 @@ sealed interface UiEvent {
     /** Storage, to save boot logs and use the shared folder in /sdcard/Nestbox. */
     data object AskStorage : UiEvent
 }
-
-/** A phone app; [apks] is the base APK followed by its split APKs. */
-data class HostApp(val pkg: String, val name: String, val sizeBytes: Long, val apks: List<File>, val icon: Bitmap?)
 
 data class SharedFile(val icon: String, val name: String, val meta: String)
 
@@ -247,15 +246,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    /** Opens the HyperOS screen for a setup row. Rows the phone cannot report count as done once opened. */
+    /** Opens the OEM screen for a setup row. Rows the phone cannot report count as done once opened. */
     fun openFix(key: String) {
         when (key) {
             "autostart" -> {
-                XiaomiIntents.autostart(app)
+                XiaomiIntents.autostart(app, host.oem)
                 if (app.checks.autostart() == null) app.setup.mark("autostart")
             }
-            "battery" -> XiaomiIntents.battery(app)
-            "popup" -> XiaomiIntents.popup(app)
+            "battery" -> XiaomiIntents.battery(app, host.oem)
+            "popup" -> XiaomiIntents.popup(app, host.oem)
         }
     }
 
@@ -347,10 +346,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (status(vm) == VmStatus.Running && key != "keepAlive") showToast("Applies on next restart")
     }
 
+    fun setPreset(id: String, preset: String) {
+        val vm = repo.get(id) ?: return
+        if (vm.preset == preset) return
+        repo.update(id) { it.copy(preset = preset) }
+        val st = status(vm)
+        if (st == VmStatus.Running || st == VmStatus.Booting) showToast("Applies on next restart")
+    }
+
+    fun setResolution(id: String, res: String) {
+        val vm = repo.get(id) ?: return
+        if (vm.res == res) return
+        repo.update(id) { it.copy(res = res) }
+        val st = status(vm)
+        if (st == VmStatus.Running || st == VmStatus.Booting) showToast("Applies on next restart")
+    }
+
+    /** Sets custom CPU core count and RAM cap (or clears to follow the preset when null). */
+    fun setResources(id: String, cores: Int?, ramGb: Int?) {
+        val vm = repo.get(id) ?: return
+        val c = cores?.coerceIn(1, host.cpuCores)
+        val r = ramGb?.coerceIn(1, host.ramGb)
+        if (vm.cpuCores == c && vm.ramGb == r) return
+        repo.update(id) { it.copy(cpuCores = c, ramGb = r) }
+        val st = status(vm)
+        if (st == VmStatus.Running || st == VmStatus.Booting) showToast("Applies on next restart")
+    }
+
     fun takeSnapshot(id: String) {
         val vm = repo.get(id) ?: return
         val time = SimpleDateFormat("HH:mm", Locale.US).format(Date())
-        val size = "%.1f GB".format(Locale.US, 1.2 + Catalog.preset(vm.preset).ramGb * 0.3)
+        val size = "%.1f GB".format(Locale.US, 1.2 + vm.effectiveRamGb(host.ramGb) * 0.3)
         repo.update(id) { it.copy(snapshots = listOf(Snapshot("Snapshot " + (it.snapshots.size + 1), "Today · $time", size)) + it.snapshots) }
         showToast("Snapshot saved")
     }
@@ -441,21 +467,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun loadHostApps() {
         if (_hostApps.value.isNotEmpty()) return
         viewModelScope.launch {
-            _hostApps.value = withContext(Dispatchers.IO) {
-                val pm = app.packageManager
-                val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                pm.queryIntentActivities(launcher, 0).map { it.activityInfo.applicationInfo }
-                    .distinctBy { it.packageName }
-                    .filter { it.packageName != app.packageName && it.flags and ApplicationInfo.FLAG_SYSTEM == 0 }
-                    .map { ai ->
-                        val files = listOf(ai.sourceDir) + ai.splitSourceDirs.orEmpty()
-                        HostApp(
-                            ai.packageName, pm.getApplicationLabel(ai).toString(), files.sumOf { File(it).length() },
-                            files.map { File(it) }, runCatching { pm.getApplicationIcon(ai).toBitmap(96, 96) }.getOrNull(),
-                        )
-                    }
-                    .sortedBy { it.name.lowercase() }
-            }
+            _hostApps.value = withContext(Dispatchers.IO) { HostApps.list(app) }
         }
     }
 

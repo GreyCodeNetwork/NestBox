@@ -64,10 +64,12 @@ object Catalog {
 
     val regions = listOf(
         Region("Off", "Real SIM", "—", "Device", "Device"),
+        Region("IN", "Jio 4G", "405 / 872", "Asia/Kolkata", "en-IN"),
         Region("JP", "NTT docomo", "440 / 10", "Asia/Tokyo", "ja-JP"),
         Region("US", "T-Mobile", "310 / 260", "America/New_York", "en-US"),
         Region("GB", "EE", "234 / 30", "Europe/London", "en-GB"),
         Region("BD", "Grameenphone", "470 / 01", "Asia/Dhaka", "bn-BD"),
+        Region("Custom", "Custom", "Custom", "Device", "Device"),
     )
 
     val devices = listOf("Real device", "Xiaomi 14", "Pixel 8", "Galaxy S24")

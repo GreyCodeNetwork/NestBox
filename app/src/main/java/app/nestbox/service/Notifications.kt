@@ -54,4 +54,23 @@ object Notifications {
             .addAction(0, "Stop", stop)
             .build()
     }
+
+    /** Low-priority ongoing notification for the floating hover overlay service. */
+    fun hover(context: Context, vmName: String): android.app.Notification {
+        val open = PendingIntent.getActivity(
+            context, 99,
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(context, CHANNEL_MACHINES)
+            .setSmallIcon(R.drawable.ic_stat_nestbox)
+            .setContentTitle("Hover tools active")
+            .setContentText("$vmName running")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(open)
+            .build()
+    }
 }

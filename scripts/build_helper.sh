@@ -33,3 +33,6 @@ echo "staged $(stat -c %s "$JNI/libvine_helper.so") bytes at jniLibs/arm64-v8a/l
 "$BIN/clang" --target=aarch64-linux-android29 -O2 -fPIE -pie -Wall -o "$OUT/nbsu" "$HERE/nbsu.c"
 "$BIN/llvm-strip" -o "$JNI/libnbsu.so" "$OUT/nbsu"
 echo "staged $(stat -c %s "$JNI/libnbsu.so") bytes at jniLibs/arm64-v8a/libnbsu.so"
+"$BIN/clang" --target=aarch64-linux-android29 -O2 -shared -fPIC -Wall -fvisibility=hidden -o "$OUT/libvine_vk_shim.so" "$HERE/vk_ahb_shim.c" -ldl -lnativewindow -lvulkan -Wl,-z,max-page-size=16384
+"$BIN/llvm-strip" -o "$JNI/libvine_vk_shim.so" "$OUT/libvine_vk_shim.so"
+echo "staged $(stat -c %s "$JNI/libvine_vk_shim.so") bytes at jniLibs/arm64-v8a/libvine_vk_shim.so"

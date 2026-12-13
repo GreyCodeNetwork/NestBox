@@ -49,6 +49,14 @@
 
         <!-- One service class per machine slot, because a manifest service has one process -->
         <service
+            android:name=".overlay.HoverService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Displays floating quick tools and telemetry while a virtual machine is running" />
+        </service>
+        <service
             android:name=".service.VmService1"
             android:exported="false"
             android:foregroundServiceType="specialUse"

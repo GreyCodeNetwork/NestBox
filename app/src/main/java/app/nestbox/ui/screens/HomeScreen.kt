@@ -146,7 +146,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
                 ) {
                     NbIcon(NbIcons.Warning, 22.dp, Nb.BannerFg)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("${killed.name} was stopped by HyperOS", style = ui(Nb.T14, 500))
+                        Text("${killed.name} was stopped by ${vm.host.osName}", style = ui(Nb.T14, 500))
                         Text("Last state saved ${agoText(killed.lastSeenMs)}", style = ui(Nb.T12, 400, Nb.BannerSub))
                     }
                     PillButton("Resume", Nb.BannerFg, Nb.BannerOnFg, 600) {

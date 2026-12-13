@@ -1,6 +1,7 @@
 package app.nestbox.settings
 
 import android.content.Context
+import app.nestbox.host.HostInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,9 +35,13 @@ data class AppSettings(
     val navButtons: NavButtons = NavButtons.Hidden,
     val screenFit: ScreenFit = ScreenFit.Fill,
     val avoidCutout: Boolean = true,
+    /** Floating overlay button shown while a guest machine is running. */
+    val hoverButton: Boolean = true,
     val guestInternet: Boolean = true,
     /** On by default: software rendering crashes on Snapdragon chips without SVE. */
     val gpuAcceleration: Boolean = true,
+    /** Experimental: sets debug.hwui.renderer=skiavk (faster GPU, but A13 libhwui BlobCache can crash). */
+    val skiaVulkan: Boolean = false,
     val technicalInfo: Boolean = false,
     /** Copies guest logs and crash reports to /sdcard/Nestbox/logs when a boot fails. */
     val saveBootLogs: Boolean = true,
@@ -49,7 +54,7 @@ class SettingsStore(context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val _settings = MutableStateFlow(
         prefs.getString("app", null)?.let { runCatching { json.decodeFromString(AppSettings.serializer(), it) }.getOrNull() }
-            ?: AppSettings()
+            ?: AppSettings(lowMemory = HostInfo(context).ramGb < 10)
     )
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 

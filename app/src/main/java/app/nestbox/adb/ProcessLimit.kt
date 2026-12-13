@@ -1,6 +1,7 @@
 package app.nestbox.adb
 
 import android.content.Context
+import app.nestbox.host.HostInfo
 import io.github.muntashirakon.adb.android.AdbMdns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,7 +93,14 @@ object ProcessLimit {
             val out = shell(adb, COMMAND)
             when {
                 out.contains("denial", true) || out.contains("SecurityException") -> error(
-                    "HyperOS blocked the change. Turn on \"USB debugging (Security settings)\" in Developer options, then try again."
+                    when (HostInfo(context).oem) {
+                        HostInfo.Oem.ColorOS ->
+                            "ColorOS blocked the change. Turn on \"Disable permission monitoring\" in Developer options, then try again."
+                        HostInfo.Oem.Xiaomi ->
+                            "HyperOS blocked the change. Turn on \"USB debugging (Security settings)\" in Developer options, then try again."
+                        HostInfo.Oem.Other ->
+                            "System blocked the change. Check Developer options for USB/ADB permission settings, then try again."
+                    }
                 )
                 out.trim().lines().lastOrNull()?.trim() != "false" -> error("The setting did not change: ${out.trim().take(120)}")
             }

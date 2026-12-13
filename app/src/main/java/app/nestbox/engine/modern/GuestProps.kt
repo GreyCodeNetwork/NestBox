@@ -29,9 +29,23 @@ object GuestProps {
         "ro.config.max_starting_bg=2",
     )
 
+    /** Full-RAM mode for 12+ GB devices: disables low_ram throttling and restores ART compiler threads. */
+    private val FULL_MEMORY = listOf(
+        "ro.config.low_ram=false",
+        "dalvik.vm.dex2oat-threads=4",
+        "dalvik.vm.boot-dex2oat-threads=4",
+        "dalvik.vm.dex2oat-Xmx=512m",
+    )
+
     /** Run in the guest once it has booted (ActivityManager reads these live). */
     val RUNTIME_COMMANDS = listOf(
         listOf("device_config", "put", "activity_manager", "max_cached_processes", "8"),
+        listOf("device_config", "put", "activity_manager", "max_phantom_processes", "2147483647"),
+    )
+
+    /** Restores normal cached-process capacity when Low memory mode is off. */
+    val FULL_RUNTIME_COMMANDS = listOf(
+        listOf("device_config", "put", "activity_manager", "max_cached_processes", "32"),
         listOf("device_config", "put", "activity_manager", "max_phantom_processes", "2147483647"),
     )
 
@@ -47,10 +61,11 @@ object GuestProps {
      */
     fun writeOverlay(
         guest: File, rom: app.nestbox.vm.Catalog.Rom, lowMemory: Boolean, vm: VmConfig, libDir: String,
-        assets: android.content.res.AssetManager,
+        assets: android.content.res.AssetManager, skiaVulkan: Boolean = false, hostSim: Spoof.SimInfo? = null,
     ) {
         guest.mkdirs()
-        val props = (if (lowMemory) LOW_MEMORY else emptyList()) + rom.props + Spoof.bootProps(vm.spoof)
+        val extra = if (skiaVulkan) listOf("debug.hwui.renderer=skiavk") else emptyList()
+        val props = (if (lowMemory) LOW_MEMORY else FULL_MEMORY) + rom.props + Spoof.bootProps(vm.spoof, hostSim) + extra
         File(guest, "nestbox.prop").writeText(props.joinToString(NL, postfix = NL))
         val remove = rom.remove + (if (vm.root) emptyList() else listOf(SU))
         File(guest, "nestbox.remove").writeText(remove.joinToString(NL, postfix = NL))
@@ -103,7 +118,8 @@ object GuestProps {
         val prop = resolve(rootfs, "/product/etc/build.prop") ?: return false
         val old = if (prop.isFile) prop.readText() else ""
         val kept = old.replace(Regex("(?s)\\n?$BEGIN.*?$END\\n?"), "\n").trimEnd()
-        val block = if (lowMemory) "\n$BEGIN\n" + LOW_MEMORY.joinToString("\n") + "\n$END\n" else "\n"
+        val lines = if (lowMemory) LOW_MEMORY else FULL_MEMORY
+        val block = "\n$BEGIN\n" + lines.joinToString("\n") + "\n$END\n"
         val text = kept + block
         if (text != old) {
             prop.parentFile?.mkdirs()
