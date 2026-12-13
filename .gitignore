@@ -11,6 +11,4 @@ CLAUDE.md
 .claude/
 design/START_HERE.md
 
-# Engine binaries are not redistributed: scripts/fetch_engines.py downloads them
-# and scripts/build_tawcroot.sh builds libtawcroot.so (see README).
-app/src/main/jniLibs/
+# Engine binaries and Wayondroid native source (third_party/wayondroid) are included in-repo.

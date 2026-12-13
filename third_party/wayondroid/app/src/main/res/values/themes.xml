@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Wayondroid.Base" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFF8F5EF</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+    </style>
+
+    <!-- API 26: no cutout attribute, that needs API 27 -->
+    <style name="Theme.Wayondroid" parent="Theme.Wayondroid.Base" />
+
+    <style name="Theme.Wayondroid.Splash" parent="Theme.Wayondroid">
+        <item name="android:windowBackground">#FF1A1C19</item>
+    </style>
+</resources>

@@ -172,25 +172,19 @@ git clone https://github.com/rifatrajbd/NestBox-An-Android-Emulator-Support-Line
 cd nestbox
 echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 
-# Engine libraries from the Wayondroid release (SHA-256 checked)
+# Optional: re-fetch prebuilt Wayondroid engine libraries (already checked into jniLibs)
 python3 scripts/fetch_engines.py
 
-# libtawcroot.so from Wayondroid's source, with NestBox's HyperOS fix
-mkdir -p build/src
-curl -L -o build/wayondroid.tar.gz https://codeload.github.com/yoro1836/wayondroid/tar.gz/a45f80b
-tar -xzf build/wayondroid.tar.gz -C build/src
-bash scripts/build_tawcroot.sh build/src/wayondroid-a45f80b /path/to/Android/Sdk/ndk/28.2.13676358
-# libvine_helper.so with NestBox's overlay and shared-folder patch
-# (also builds NestBox's guest su, scripts/nbsu.c, as libnbsu.so)
-bash scripts/build_helper.sh build/src/wayondroid-a45f80b /path/to/Android/Sdk
+# Rebuild libtawcroot.so and libvine_helper.so (+ libnbsu.so / libvine_vk_shim.so) from bundled source
+bash scripts/build_tawcroot.sh third_party/wayondroid /path/to/Android/Sdk/ndk/28.2.13676358
+bash scripts/build_helper.sh third_party/wayondroid /path/to/Android/Sdk
 
 ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 On Windows, write `sdk.dir=C\:/Users/you/AppData/Local/Android/Sdk` and run the commands in Git Bash.
-Engine binaries are not stored in the repository; the scripts place them in
-`app/src/main/jniLibs/arm64-v8a/`.
+The bundled engine `.so` binaries live in `app/src/main/jniLibs/arm64-v8a/` and the patched Wayondroid/tawcroot native source lives in `third_party/wayondroid/`.
 
 <details>
 <summary><b>How it works</b></summary>
